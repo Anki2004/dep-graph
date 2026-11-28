@@ -1,28 +1,57 @@
-# build a tool dependency graph generator (60-120 mins)
+# dep-graph
 
-we care about the quality and structure of the dependency relationships you discover
+A generator that reads a toolkit's tool catalog and infers a **dependency graph** between tools: which tool produces the value (an `issue_number`, a `pull_number`, a `hook_id`) that another tool needs before it can run.
 
-some actions need precursor actions before being able to execute them
+This matters for AI agents. Before an agent calls `GITHUB_CREATE_AN_ISSUE_COMMENT`, it needs an `issue_number`. The graph tells it to get that from `GITHUB_LIST_REPOSITORY_ISSUES` first, or to ask the user, instead of guessing.
 
-a concrete example
+The graph is generated from the catalog, not hand-written, so the same code works on any toolkit with the same catalog shape. It is tested on the GitHub toolkit (893 tools).
 
-1. the tool `GITHUB_CREATE_AN_ISSUE_COMMENT` which needs an `issue_number`
-2. which can be got by `GITHUB_LIST_REPOSITORY_ISSUES` as an example, there could be other ways to get an `issue_number` too
+## Example
 
-a second more dense exmaple
-the merge tool `GITHUB_MERGE_A_PULL_REQUEST` needs a `pull_number`, if you only have a branch name you first list the pull requests with `GITHUB_LIST_PULL_REQUESTS` to find the matching one and then you can merge it
+```
+GITHUB_LIST_REPOSITORY_ISSUES  --issue_number-->  GITHUB_CREATE_AN_ISSUE_COMMENT
+GITHUB_CREATE_A_CHECK_RUN      --check_run_id-->  GITHUB_UPDATE_A_CHECK_RUN
+```
 
-when we agentically execute actions inside composio, we need to know either what info to get from the user or what other action we should take before we execute the action.
+Each edge is `producer -> consumer`, and its `label` is the field the producer supplies.
 
-you are supposed to build a program that generates this dependency graph — a generator that reads a toolkit's tool catalog and outputs the graph, instead of hand-writing it
+## Results on the GitHub catalog
 
-to keep this limited in scope, we give you [Github](https://docs.composio.dev/toolkits/github) as an example toolkit to build and test against — but your generator should generalize: it reads a toolkit's catalog and produces the graph, so it works for any toolkit, not just this one
+| Metric | Value |
+|---|---|
+| Nodes (tools) | 893 |
+| Edges | 1,789 |
+| Edges with a label | 1,789 (all) |
+| Node ids found in the catalog | 100% |
 
-the final submission should be a visualized dependency graph where i can see connection (this is not super important just should exist for me to see if graph with edges and nodes)
+Most common edge labels: `issue_number` (189), `comment_id` (158), `hook_id` (102), `project_number` (96), `team_slug` (81), `runner_id` (80).
 
-## deliverable
+## Quick start
 
-commit a **generator** at the repo root — a program that produces a `dependency_graph.json` from a toolkit's catalog. we run it: your generator is called with the path to a toolkit's catalog as a command-line argument (e.g. `node src/generate.ts path/to/catalog.json`), and it writes `dependency_graph.json` at the repo root (declare build/run in `generator.json`). it must read the catalog it's given, not hardcode a fixed graph. the graph shape our checks read:
+Requires Node.js.
+
+```bash
+npm install --legacy-peer-deps
+
+# run on any catalog
+npm run generate -- path/to/catalog.json
+
+# or run on the bundled GitHub catalog and print summary stats
+npm run selfcheck
+```
+
+The graph is written to `dependency_graph.json` in the repo root. This file is in `.gitignore`, so generate it locally.
+
+## Input and output
+
+**Input:** a JSON catalog, either an array of tools or an object with a `tools` or `items` array. Each tool uses these fields:
+
+- `slug` (or `name`): the tool id, used as the node id
+- `description`
+- `inputParameters.properties`: the parameters the tool needs
+- `outputParameters`: what the tool returns
+
+**Output:**
 
 ```json
 {
@@ -31,26 +60,49 @@ commit a **generator** at the repo root — a program that produces a `dependenc
 }
 ```
 
-- each edge is `producer -> consumer`; `label` is the id/field the producer supplies (e.g. `issue_number`, `pull_number`).
-- use Composio's tool slugs for node ids (e.g. `GITHUB_CREATE_AN_ISSUE`), taken from the catalog you were given.
-- also commit a visualization (nodes + edges you can see) and the tool catalog you use.
+## How it works
 
-## get started
+The generator in `src/generate.ts` is rule-based and makes no network calls. For every parameter of every tool, it looks for a tool that can supply that value:
 
-1. the GitHub tool catalog is already provided at `github_catalog.json` — no api key needed.
-2. write your generator in `src/generate.ts` to read a toolkit's catalog and produce the graph. run `npm run selfcheck` to try it on `github_catalog.json` as you iterate.
-3. use node/tsx or python (`bun` isn't guaranteed when we run your generator).
+1. **Explicit references.** If a parameter's description names another tool and uses wording like "get", "returned by" or "by listing", that tool becomes a producer. This is the highest-confidence signal.
+2. **Filtering to real dependencies.** Only parameters that look like references are considered (names ending in `id`, `number` or `slug`, or with a dependency cue in the description). Generic inputs such as `owner`, `repo`, `page` and `sort`, and synthetic ones such as `clientMutationId`, are skipped.
+3. **Output-field matching.** For the remaining parameters, it scans the output schemas of candidate producer tools (list, get, find, search, create and similar) and scores how well a returned field matches the parameter name.
+4. **Entity agreement.** A candidate must share an entity with the consumer (issue, pull request, team, secret and so on), so an `id` from one object type does not link to a different one.
+5. **Thresholds.** Candidates below a minimum score are dropped, and only the top-scoring producers are kept for each parameter.
 
-for language models, use the **AI API credentials** (a Base URL and API key) shown on your Litmus assessment page. they work with the OpenAI SDK: point the client's `baseURL`/`base_url` at that url and pass the key, and call an allowed model such as `openai/gpt-4o`. your usage counts against the assessment's token budget.
+Edges are de-duplicated and sorted, so output is stable between runs.
 
-you can implement this with whatever language you want, feel free to use language models and coding tools
+## Visualization
 
-## submit
+`visualize.html` is a single-file graph viewer with no build step.
 
-once you are done, run `litmus submit` from your assessment folder. make sure your generator (see **deliverable** above) is committed.
+```bash
+npm run generate -- github_catalog.json
+python3 -m http.server 8000
+# open http://localhost:8000/visualize.html
+```
 
-## activity tracking
+Click **Try Local `dependency_graph.json`**, or load a graph file. Search for a tool, then explore its neighborhood: producers on the left, consumers on the right. Click any card to jump to that tool. Each side is capped so the view stays readable on a graph this dense.
 
-your work is tracked automatically while you work (file changes, git history, and AI-tool prompts) and included when you `litmus submit`. there is nothing to run, just commit often.
+## Project layout
 
-NOTE:  Feel free to use LLM, you will be judged by the quality of output, eval...
+```
+src/generate.ts       graph generator
+src/selfcheck.ts      runs the generator on the bundled catalog and prints stats
+visualize.html        graph viewer
+github_catalog.json   GitHub toolkit catalog (893 tools)
+generator.json        build and run commands
+```
+
+## Limitations
+
+- It is heuristic, so some edges will be wrong or missing. It is not a ground-truth dependency graph.
+- Some word lists are tuned to GitHub, such as the stop words and the entity aliases (issue, pull request, team and so on). Other toolkits may need them extended.
+- Matching uses names and schemas only. It does not call the real APIs to confirm a dependency.
+- There is no labeled evaluation set yet, so precision and recall are not measured.
+
+## Ideas for next steps
+
+- Build a small hand-labeled set of edges and report precision and recall.
+- Add an optional LLM pass to confirm or reject borderline edges.
+- Move toolkit-specific word lists into a config file.

@@ -16,7 +16,7 @@ if (!existsSync(CATALOG)) {
 }
 
 // Run the generator exactly like the grader does: the catalog path is the last arg.
-execFileSync("node", ["--import", "tsx", "src/generate.ts", CATALOG], {
+execFileSync(process.execPath, ["--import", "tsx", "src/generate.ts", CATALOG], {
   stdio: "inherit",
 });
 

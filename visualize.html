@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dependency Graph Viewer</title>
+    <style>
+      :root {
+        --bg-1: #f7f1e7;
+        --bg-2: #e7efe9;
+        --panel: rgba(255, 252, 246, 0.82);
+        --panel-strong: rgba(255, 255, 255, 0.9);
+        --ink: #22313f;
+        --muted: #5f6d79;
+        --line: rgba(32, 91, 140, 0.18);
+        --accent: #0f766e;
+        --accent-2: #d97706;
+        --incoming: #2563eb;
+        --outgoing: #dc2626;
+        --focus: #ea580c;
+        --border: rgba(34, 49, 63, 0.1);
+        --shadow: 0 22px 50px rgba(34, 49, 63, 0.08);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: var(--ink);
+        font-family: "Georgia", "Times New Roman", serif;
+        background:
+          radial-gradient(circle at top left, rgba(234, 88, 12, 0.18), transparent 26%),
+          radial-gradient(circle at 85% 15%, rgba(37, 99, 235, 0.18), transparent 22%),
+          linear-gradient(135deg, var(--bg-1), var(--bg-2));
+      }
+
+      .shell {
+        display: grid;
+        grid-template-columns: 340px 1fr;
+        min-height: 100vh;
+      }
+
+      .sidebar {
+        padding: 26px;
+        background: var(--panel);
+        backdrop-filter: blur(14px);
+        border-right: 1px solid var(--border);
+      }
+
+      .title {
+        margin: 0;
+        font-size: 32px;
+        line-height: 1;
+        letter-spacing: -0.03em;
+      }
+
+      .subtitle {
+        margin: 12px 0 22px;
+        color: var(--muted);
+        line-height: 1.55;
+      }
+
+      .panel {
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        background: var(--panel-strong);
+        box-shadow: var(--shadow);
+      }
+
+      .panel + .panel {
+        margin-top: 16px;
+      }
+
+      .control-grid {
+        display: grid;
+        gap: 12px;
+      }
+
+      label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      input,
+      select,
+      button {
+        width: 100%;
+        border-radius: 12px;
+        border: 1px solid rgba(34, 49, 63, 0.14);
+        padding: 11px 12px;
+        color: var(--ink);
+        background: #fffcf7;
+        font: inherit;
+      }
+
+      input[type="range"] {
+        padding: 0;
+      }
+
+      button {
+        cursor: pointer;
+        background: linear-gradient(135deg, var(--accent), #155e75);
+        color: white;
+        border: none;
+        font-weight: 700;
+      }
+
+      button.secondary {
+        background: white;
+        color: var(--ink);
+        border: 1px solid rgba(34, 49, 63, 0.14);
+      }
+
+      .stack {
+        display: grid;
+        gap: 12px;
+      }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .stat {
+        padding: 12px;
+        border-radius: 14px;
+        background: rgba(246, 241, 231, 0.7);
+      }
+
+      .stat strong {
+        display: block;
+        font-size: 20px;
+      }
+
+      .stat span {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .legend-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-rows: auto 1fr;
+        padding: 24px;
+        gap: 18px;
+      }
+
+      .summary-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding: 18px 22px;
+        border-radius: 22px;
+        background: rgba(255, 255, 255, 0.74);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+      }
+
+      .summary-bar h2 {
+        margin: 0;
+        font-size: 26px;
+      }
+
+      .summary-bar p {
+        margin: 5px 0 0;
+        color: var(--muted);
+      }
+
+      .canvas-card {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        border-radius: 26px;
+        background: rgba(255, 255, 255, 0.66);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+        min-height: 720px;
+      }
+
+      .graph-stage {
+        position: relative;
+        overflow: hidden;
+        min-height: 720px;
+        border-right: 1px solid var(--border);
+      }
+
+      .inspector {
+        display: grid;
+        grid-template-rows: auto 1fr 1fr;
+        gap: 12px;
+        padding: 18px;
+        background: rgba(255, 255, 255, 0.54);
+      }
+
+      .inspector-head {
+        padding: 14px;
+        border-radius: 16px;
+        background: rgba(246, 241, 231, 0.82);
+      }
+
+      .inspector-head h3 {
+        margin: 0 0 6px;
+        font-size: 18px;
+      }
+
+      .inspector-head p {
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.5;
+        font-size: 14px;
+      }
+
+      .list-panel {
+        display: grid;
+        grid-template-rows: auto 1fr;
+        gap: 8px;
+      }
+
+      .list-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .list-header strong {
+        font-size: 13px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .empty {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 32px;
+        text-align: center;
+        color: var(--muted);
+      }
+
+      svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+        min-height: 720px;
+      }
+
+      .edge {
+        fill: none;
+        stroke: var(--line);
+        stroke-width: 2;
+        transition: stroke 120ms ease, stroke-width 120ms ease, opacity 120ms ease;
+      }
+
+      .edge.active {
+        stroke: rgba(15, 118, 110, 0.75);
+        stroke-width: 3.2;
+      }
+
+      .edge.faded,
+      .node-card.faded,
+      .node-label.faded,
+      .edge-label.faded {
+        opacity: 0.22;
+      }
+
+      .node-card {
+        cursor: pointer;
+        transition: transform 120ms ease, filter 120ms ease, opacity 120ms ease;
+      }
+
+      .node-card:hover {
+        transform: translateY(-2px);
+        filter: brightness(1.02);
+      }
+
+      .node-label {
+        font-size: 12px;
+        font-weight: 700;
+        fill: var(--ink);
+      }
+
+      .node-meta {
+        font-size: 11px;
+        fill: var(--muted);
+      }
+
+      .edge-label {
+        font-size: 11px;
+        fill: var(--muted);
+      }
+
+      .list-box {
+        min-height: 180px;
+        max-height: 320px;
+        overflow: auto;
+        padding: 12px;
+        border-radius: 14px;
+        background: rgba(247, 241, 231, 0.8);
+      }
+
+      .list-item {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 0;
+        border-bottom: 1px solid rgba(34, 49, 63, 0.08);
+        font-size: 14px;
+      }
+
+      .list-item:last-child {
+        border-bottom: none;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.8);
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      @media (max-width: 1100px) {
+        .shell {
+          grid-template-columns: 1fr;
+        }
+
+        .sidebar {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+
+        .summary-bar {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+
+        .canvas-card {
+          grid-template-columns: 1fr;
+        }
+
+        .graph-stage {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+
+        .inspector {
+          grid-template-rows: auto auto auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <h1 class="title">Dependency Atlas</h1>
+        <p class="subtitle">
+          Explore one tool at a time with a cleaner neighborhood view: producers on the left, consumers on the right, and clickable cards to move through the graph.
+        </p>
+
+        <div class="panel">
+          <div class="control-grid">
+            <div>
+              <label for="file">Graph JSON</label>
+              <input id="file" type="file" accept=".json,application/json" />
+            </div>
+            <button id="load-default" class="secondary" type="button">Try Local `dependency_graph.json`</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="control-grid">
+            <div>
+              <label for="tool-search">Tool Filter</label>
+              <input id="tool-search" type="text" placeholder="issue, secret, pull_request..." />
+            </div>
+            <div>
+              <label for="tool-select">Focus Tool</label>
+              <select id="tool-select" disabled>
+                <option>Load a graph first</option>
+              </select>
+            </div>
+            <div>
+              <label for="edge-limit">Neighbors Per Side</label>
+              <input id="edge-limit" type="range" min="4" max="24" value="10" />
+              <div class="legend-row"><span id="edge-limit-value">10</span><span>visible nodes on each side</span></div>
+            </div>
+            <button id="render" disabled type="button">Render Focus View</button>
+          </div>
+        </div>
+
+        <div class="panel stack">
+          <div class="stats">
+            <div class="stat"><strong id="stat-nodes">0</strong><span>Nodes</span></div>
+            <div class="stat"><strong id="stat-edges">0</strong><span>Edges</span></div>
+            <div class="stat"><strong id="stat-incoming">0</strong><span>Incoming</span></div>
+            <div class="stat"><strong id="stat-outgoing">0</strong><span>Outgoing</span></div>
+          </div>
+          <div class="legend-row"><span class="dot" style="background: var(--incoming)"></span><span>Producer of an input</span></div>
+          <div class="legend-row"><span class="dot" style="background: var(--focus)"></span><span>Focused tool</span></div>
+          <div class="legend-row"><span class="dot" style="background: var(--outgoing)"></span><span>Consumer of the focused tool output</span></div>
+        </div>
+
+      </aside>
+
+      <main class="workspace">
+        <section class="summary-bar">
+          <div>
+            <h2 id="focus-title">Waiting for a graph</h2>
+            <p id="focus-subtitle">Load a graph file or try the repo-local `dependency_graph.json` when this page is served from the project folder.</p>
+          </div>
+          <div class="pill" id="focus-service">No service loaded</div>
+        </section>
+
+        <section class="canvas-card">
+          <div class="graph-stage">
+            <div class="empty" id="empty">
+              <div>
+                <h3>Cleaner by design</h3>
+                <p>The viewer limits each side, separates labels from edges, and lets you click through the graph instead of forcing every relation into one unreadable picture.</p>
+              </div>
+            </div>
+            <svg id="graph" viewBox="0 0 1400 900" xmlns="http://www.w3.org/2000/svg" aria-label="Dependency graph"></svg>
+          </div>
+          <aside class="inspector">
+            <div class="inspector-head">
+              <h3>Edge Inspector</h3>
+              <p>Visible edge labels stay beside the graph so you can inspect them without scrolling away from the focused tool.</p>
+            </div>
+            <div class="list-panel">
+              <div class="list-header">
+                <strong>Incoming Labels</strong>
+                <span class="pill" id="incoming-count">0 shown</span>
+              </div>
+              <div class="list-box" id="incoming-list">No graph loaded.</div>
+            </div>
+            <div class="list-panel">
+              <div class="list-header">
+                <strong>Outgoing Labels</strong>
+                <span class="pill" id="outgoing-count">0 shown</span>
+              </div>
+              <div class="list-box" id="outgoing-list">No graph loaded.</div>
+            </div>
+          </aside>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const fileInput = document.getElementById("file");
+      const loadDefaultButton = document.getElementById("load-default");
+      const searchInput = document.getElementById("tool-search");
+      const toolSelect = document.getElementById("tool-select");
+      const edgeLimit = document.getElementById("edge-limit");
+      const edgeLimitValue = document.getElementById("edge-limit-value");
+      const renderButton = document.getElementById("render");
+      const graph = document.getElementById("graph");
+      const empty = document.getElementById("empty");
+      const focusTitle = document.getElementById("focus-title");
+      const focusSubtitle = document.getElementById("focus-subtitle");
+      const focusService = document.getElementById("focus-service");
+      const statNodes = document.getElementById("stat-nodes");
+      const statEdges = document.getElementById("stat-edges");
+      const statIncoming = document.getElementById("stat-incoming");
+      const statOutgoing = document.getElementById("stat-outgoing");
+      const incomingList = document.getElementById("incoming-list");
+      const outgoingList = document.getElementById("outgoing-list");
+      const incomingCount = document.getElementById("incoming-count");
+      const outgoingCount = document.getElementById("outgoing-count");
+
+      let graphData = null;
+      let filteredNodes = [];
+      let hoverKey = null;
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      function truncateMiddle(value, max = 34) {
+        const text = String(value);
+        if (text.length <= max) {
+          return text;
+        }
+        const part = Math.floor((max - 3) / 2);
+        return `${text.slice(0, part)}...${text.slice(-part)}`;
+      }
+
+      function serviceFor(nodeId) {
+        return graphData?.nodeMap?.get(nodeId)?.service || "Unknown service";
+      }
+
+      function setCounts(incoming, outgoing) {
+        statIncoming.textContent = incoming;
+        statOutgoing.textContent = outgoing;
+      }
+
+      function updateSelect() {
+        const query = searchInput.value.trim().toLowerCase();
+        const nodes = graphData?.nodes ?? [];
+        filteredNodes = nodes
+          .filter((node) => !query || node.id.toLowerCase().includes(query))
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .slice(0, 400);
+
+        toolSelect.innerHTML = filteredNodes.length
+          ? filteredNodes.map((node) => `<option value="${escapeHtml(node.id)}">${escapeHtml(node.id)}</option>`).join("")
+          : "<option>No matches</option>";
+
+        toolSelect.disabled = filteredNodes.length === 0;
+        renderButton.disabled = filteredNodes.length === 0;
+      }
+
+      function buildMaps(raw) {
+        const nodeMap = new Map(raw.nodes.map((node) => [node.id, node]));
+        const incomingMap = new Map();
+        const outgoingMap = new Map();
+
+        for (const edge of raw.edges) {
+          if (!incomingMap.has(edge.to)) incomingMap.set(edge.to, []);
+          if (!outgoingMap.has(edge.from)) outgoingMap.set(edge.from, []);
+          incomingMap.get(edge.to).push(edge);
+          outgoingMap.get(edge.from).push(edge);
+        }
+
+        for (const list of incomingMap.values()) {
+          list.sort((a, b) => String(a.label).localeCompare(String(b.label)) || a.from.localeCompare(b.from));
+        }
+        for (const list of outgoingMap.values()) {
+          list.sort((a, b) => String(a.label).localeCompare(String(b.label)) || a.to.localeCompare(b.to));
+        }
+
+        raw.nodeMap = nodeMap;
+        raw.incomingMap = incomingMap;
+        raw.outgoingMap = outgoingMap;
+        return raw;
+      }
+
+      function updateOverview() {
+        statNodes.textContent = graphData?.nodes.length ?? 0;
+        statEdges.textContent = graphData?.edges.length ?? 0;
+      }
+
+      function listMarkup(edges, direction) {
+        if (!edges.length) {
+          return "No visible edges.";
+        }
+        return edges
+          .map((edge) => {
+            const other = direction === "in" ? edge.from : edge.to;
+            return `
+              <div class="list-item">
+                <span>${escapeHtml(truncateMiddle(other, 28))}</span>
+                <span class="pill">${escapeHtml(edge.label || "unlabeled")}</span>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      function pathBetween(x1, y1, x2, y2) {
+        const curve = Math.abs(x2 - x1) * 0.4;
+        return `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`;
+      }
+
+      function cardFill(kind) {
+        if (kind === "incoming") return "rgba(37, 99, 235, 0.12)";
+        if (kind === "outgoing") return "rgba(220, 38, 38, 0.12)";
+        return "rgba(234, 88, 12, 0.14)";
+      }
+
+      function cardStroke(kind) {
+        if (kind === "incoming") return "rgba(37, 99, 235, 0.35)";
+        if (kind === "outgoing") return "rgba(220, 38, 38, 0.35)";
+        return "rgba(234, 88, 12, 0.45)";
+      }
+
+      function nodeCard({ id, x, y, width, height, kind, subtitle, edgeKey }) {
+        const title = truncateMiddle(id, 36);
+        return `
+          <g class="node-card" data-node="${escapeHtml(id)}" ${edgeKey ? `data-edge="${escapeHtml(edgeKey)}"` : ""}>
+            <rect x="${x}" y="${y}" rx="18" ry="18" width="${width}" height="${height}" fill="${cardFill(kind)}" stroke="${cardStroke(kind)}"></rect>
+            <text x="${x + 16}" y="${y + 24}" class="node-label">${escapeHtml(title)}</text>
+            <text x="${x + 16}" y="${y + 45}" class="node-meta">${escapeHtml(subtitle)}</text>
+          </g>
+        `;
+      }
+
+      function renderNeighborhood() {
+        if (!graphData || !toolSelect.value) {
+          return;
+        }
+
+        const focus = toolSelect.value;
+        const limit = Number(edgeLimit.value);
+        const incomingAll = graphData.incomingMap.get(focus) ?? [];
+        const outgoingAll = graphData.outgoingMap.get(focus) ?? [];
+        const incoming = incomingAll.slice(0, limit);
+        const outgoing = outgoingAll.slice(0, limit);
+        const focusNode = graphData.nodeMap.get(focus);
+
+        updateOverview();
+        setCounts(incomingAll.length, outgoingAll.length);
+        incomingList.innerHTML = listMarkup(incoming, "in");
+        outgoingList.innerHTML = listMarkup(outgoing, "out");
+        incomingCount.textContent = `${incoming.length} shown`;
+        outgoingCount.textContent = `${outgoing.length} shown`;
+
+        focusTitle.textContent = focus;
+        focusSubtitle.textContent = `Showing up to ${limit} producers and ${limit} consumers. Click any side card to jump to that tool's neighborhood.`;
+        focusService.textContent = focusNode?.service ? `Service: ${focusNode.service}` : "Service unavailable";
+
+        const width = 1400;
+        const height = 900;
+        const cardWidth = 300;
+        const cardHeight = 58;
+        const leftX = 70;
+        const centerX = width / 2 - 180;
+        const rightX = width - 370;
+        const centerY = height / 2 - 85;
+
+        let markup = "";
+
+        incoming.forEach((edge, index) => {
+          const step = (height - 170) / Math.max(incoming.length, 1);
+          const y = 90 + index * step;
+          const edgeKey = `in:${edge.from}:${edge.label}:${focus}`;
+          markup += `<path class="edge" data-edge="${escapeHtml(edgeKey)}" d="${pathBetween(leftX + cardWidth, y + 28, centerX, centerY + 42)}"></path>`;
+          markup += `<text x="${(leftX + cardWidth + centerX) / 2}" y="${y + 18}" text-anchor="middle" class="edge-label" data-edge="${escapeHtml(edgeKey)}">${escapeHtml(truncateMiddle(edge.label || "", 22))}</text>`;
+          markup += nodeCard({
+            id: edge.from,
+            x: leftX,
+            y,
+            width: cardWidth,
+            height: cardHeight,
+            kind: "incoming",
+            subtitle: `supplies ${edge.label || "value"}`,
+            edgeKey,
+          });
+        });
+
+        outgoing.forEach((edge, index) => {
+          const step = (height - 170) / Math.max(outgoing.length, 1);
+          const y = 90 + index * step;
+          const edgeKey = `out:${focus}:${edge.label}:${edge.to}`;
+          markup += `<path class="edge" data-edge="${escapeHtml(edgeKey)}" d="${pathBetween(centerX + cardWidth + 60, centerY + 42, rightX, y + 28)}"></path>`;
+          markup += `<text x="${(centerX + cardWidth + 60 + rightX) / 2}" y="${y + 18}" text-anchor="middle" class="edge-label" data-edge="${escapeHtml(edgeKey)}">${escapeHtml(truncateMiddle(edge.label || "", 22))}</text>`;
+          markup += nodeCard({
+            id: edge.to,
+            x: rightX,
+            y,
+            width: cardWidth,
+            height: cardHeight,
+            kind: "outgoing",
+            subtitle: `needs ${edge.label || "value"}`,
+            edgeKey,
+          });
+        });
+
+        markup += `
+          <g class="node-card" data-node="${escapeHtml(focus)}">
+            <rect x="${centerX}" y="${centerY}" rx="28" ry="28" width="360" height="120" fill="${cardFill("focus")}" stroke="${cardStroke("focus")}" stroke-width="1.6"></rect>
+            <text x="${centerX + 22}" y="${centerY + 38}" class="node-label">${escapeHtml(truncateMiddle(focus, 42))}</text>
+            <text x="${centerX + 22}" y="${centerY + 67}" class="node-meta">${escapeHtml(focusNode?.service || "Unknown service")}</text>
+            <text x="${centerX + 22}" y="${centerY + 94}" class="node-meta">${escapeHtml(`${incomingAll.length} incoming edges, ${outgoingAll.length} outgoing edges`)}</text>
+          </g>
+        `;
+
+        graph.innerHTML = markup;
+        empty.style.display = "none";
+        attachInteractions();
+      }
+
+      function attachInteractions() {
+        graph.querySelectorAll(".node-card").forEach((el) => {
+          el.addEventListener("click", () => {
+            const nodeId = el.getAttribute("data-node");
+            if (!nodeId || !graphData?.nodeMap?.has(nodeId)) {
+              return;
+            }
+            toolSelect.value = nodeId;
+            renderNeighborhood();
+          });
+
+          el.addEventListener("mouseenter", () => {
+            hoverKey = el.getAttribute("data-edge");
+            syncHighlight();
+          });
+
+          el.addEventListener("mouseleave", () => {
+            hoverKey = null;
+            syncHighlight();
+          });
+        });
+
+        graph.querySelectorAll(".edge, .edge-label").forEach((el) => {
+          el.addEventListener("mouseenter", () => {
+            hoverKey = el.getAttribute("data-edge");
+            syncHighlight();
+          });
+
+          el.addEventListener("mouseleave", () => {
+            hoverKey = null;
+            syncHighlight();
+          });
+        });
+      }
+
+      function syncHighlight() {
+        const allEdges = graph.querySelectorAll(".edge");
+        const allCards = graph.querySelectorAll(".node-card");
+        const allLabels = graph.querySelectorAll(".edge-label");
+
+        if (!hoverKey) {
+          allEdges.forEach((el) => el.classList.remove("active", "faded"));
+          allCards.forEach((el) => el.classList.remove("faded"));
+          allLabels.forEach((el) => el.classList.remove("faded"));
+          return;
+        }
+
+        allEdges.forEach((el) => {
+          const match = el.getAttribute("data-edge") === hoverKey;
+          el.classList.toggle("active", match);
+          el.classList.toggle("faded", !match);
+        });
+
+        allLabels.forEach((el) => {
+          const match = el.getAttribute("data-edge") === hoverKey;
+          el.classList.toggle("faded", !match);
+        });
+
+        allCards.forEach((el) => {
+          const match = el.getAttribute("data-edge") === hoverKey || !el.getAttribute("data-edge");
+          el.classList.toggle("faded", !match);
+        });
+      }
+
+      function applyGraph(raw) {
+        graphData = buildMaps(raw);
+        updateOverview();
+        updateSelect();
+        if (filteredNodes.length) {
+          toolSelect.value = filteredNodes[0].id;
+          renderNeighborhood();
+        }
+      }
+
+      fileInput.addEventListener("change", async (event) => {
+        const [file] = event.target.files;
+        if (!file) {
+          return;
+        }
+        applyGraph(JSON.parse(await file.text()));
+      });
+
+      loadDefaultButton.addEventListener("click", async () => {
+        try {
+          const response = await fetch("./dependency_graph.json");
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          applyGraph(await response.json());
+        } catch (error) {
+          focusSubtitle.textContent =
+            "Automatic loading failed. If you opened the HTML directly from disk, use the file picker instead.";
+        }
+      });
+
+      searchInput.addEventListener("input", () => {
+        updateSelect();
+      });
+
+      toolSelect.addEventListener("change", renderNeighborhood);
+      renderButton.addEventListener("click", renderNeighborhood);
+      edgeLimit.addEventListener("input", () => {
+        edgeLimitValue.textContent = edgeLimit.value;
+        if (graphData && toolSelect.value) {
+          renderNeighborhood();
+        }
+      });
+
+      edgeLimitValue.textContent = edgeLimit.value;
+    </script>
+  </body>
+</html>
